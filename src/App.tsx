@@ -1094,6 +1094,8 @@ export default function App() {
   const [showRemoved, setShowRemoved] = useState(true);
   const [hideExtraInvoiceParts, setHideExtraInvoiceParts] = useState(false);
   const [dimUnchanged, setDimUnchanged] = useState(false);
+  const [adjustMode, setAdjustMode] = useState(false);
+  const [adjustCheckedIds, setAdjustCheckedIds] = useState<Set<string>>(new Set());
   const [showDiffAnalysis, setShowDiffAnalysis] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | 'matched' | 'approved' | 'deviation' | 'missing' | 'unmatched_invoice'>('all');
 
@@ -1155,6 +1157,22 @@ export default function App() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [toastMsg]);
+
+  // Exit Aanpasmodus on Escape key or when switching away from verification view
+  useEffect(() => {
+    if (!adjustMode) return;
+    if (view !== 'dashboard' || dashboardTab !== 'verification') {
+      setAdjustMode(false);
+      return;
+    }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setAdjustMode(false);
+      }
+    };
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [adjustMode, view, dashboardTab]);
 
   // Smart Automatic Metadata Extractor and Input Purger for Audatex Calculations
   useEffect(() => {
@@ -1397,6 +1415,7 @@ export default function App() {
       dismissedInvoicePartIds: Array.from(dismissedInvoicePartIds),
       struckThroughIds: Array.from(struckThroughIds),
       redPriceStruckThroughIds: Array.from(redPriceStruckThroughIds),
+      adjustCheckedIds: Array.from(adjustCheckedIds),
       stats,
       savedAt: new Date().toISOString()
     };
@@ -1461,6 +1480,7 @@ export default function App() {
     setDismissedInvoicePartIds(new Set(dossier.dismissedInvoicePartIds || []));
     setStruckThroughIds(new Set(dossier.struckThroughIds || []));
     setRedPriceStruckThroughIds(new Set(dossier.redPriceStruckThroughIds || []));
+    setAdjustCheckedIds(new Set(dossier.adjustCheckedIds || []));
 
     setToastMsg(`Dossier "${dossier.caseNumber !== "Onbekend" ? dossier.caseNumber : dossier.licensePlate}" geladen!`);
     setTimeout(() => setToastMsg(null), 3000);
@@ -2459,6 +2479,31 @@ export default function App() {
     );
   }, [results, searchQuery, showRemoved, hideExtraInvoiceParts, statusFilter]);
 
+  const adjustableStats = useMemo(() => {
+    const ids = filteredResults
+      .filter(r => r.manualPrice !== undefined || r.status === 'deviation')
+      .map(r => r.calc.id);
+    return {
+      total: ids.length,
+      done: ids.filter(id => adjustCheckedIds.has(id)).length,
+      ids,
+    };
+  }, [filteredResults, adjustCheckedIds]);
+
+  const toggleAdjustChecked = (id: string) => {
+    setAdjustCheckedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+        if (typeof playCyberBeep === 'function') playCyberBeep(620, 0.06, "sine");
+      } else {
+        next.add(id);
+        if (typeof playCyberBeep === 'function') playCyberBeep(920, 0.07, "sine");
+      }
+      return next;
+    });
+  };
+
   const handleResetAll = () => {
     setCalcInput("");
     setInvoiceInput("");
@@ -2468,6 +2513,8 @@ export default function App() {
     setRemovedPartIds(new Set());
     setStruckThroughIds(new Set());
     setRedPriceStruckThroughIds(new Set());
+    setAdjustCheckedIds(new Set());
+    setAdjustMode(false);
     setManualParts([]);
     setLicensePlate("");
     setCaseNumber("");
@@ -4679,9 +4726,59 @@ export default function App() {
 
 
 
+          {/* Aanpasmodus Dark Backdrop & Floating Control Bar */}
+          {adjustMode && (
+            <>
+              <div className="fixed inset-0 bg-slate-950/90 backdrop-blur-[2px] z-[55] transition-opacity duration-200" />
+              <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[75] flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900/95 border border-slate-700/80 text-white shadow-2xl">
+                <div className="flex items-center gap-2 pr-3 border-r border-slate-700">
+                  <Eye size={16} className="text-emerald-400 shrink-0" />
+                  <span className="text-xs font-black uppercase tracking-wider whitespace-nowrap">Aanpasmodus</span>
+                </div>
+                <span className={`text-xs font-bold whitespace-nowrap ${
+                  adjustableStats.total > 0 && adjustableStats.done === adjustableStats.total
+                    ? 'text-emerald-400'
+                    : 'text-slate-300'
+                }`}>
+                  {adjustableStats.total === 0
+                    ? 'Geen aanpassingen'
+                    : adjustableStats.done === adjustableStats.total
+                      ? `Alles afgevinkt (${adjustableStats.done}/${adjustableStats.total})`
+                      : `${adjustableStats.done} / ${adjustableStats.total} afgevinkt`}
+                </span>
+                {adjustCheckedIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setAdjustCheckedIds(new Set())}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap"
+                    title="Alle vinkjes resetten"
+                  >
+                    <RefreshCw size={12} />
+                    <span>Reset</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAdjustMode(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-sm whitespace-nowrap"
+                  title="Aanpasmodus sluiten (Esc)"
+                >
+                  <X size={14} />
+                  <span>Sluiten</span>
+                </button>
+              </div>
+            </>
+          )}
+
           {/* Report Section */}
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-6 border-b border-slate-100 space-y-4">
+            <div className={`rounded-3xl border transition-all duration-200 ${
+              adjustMode
+                ? 'relative z-[60] bg-transparent border-transparent shadow-none overflow-visible'
+                : 'bg-white border-slate-200 shadow-sm overflow-hidden'
+            }`}>
+              <div className={`p-6 border-b space-y-4 transition-opacity duration-200 ${
+                adjustMode ? 'border-transparent opacity-[0.08] pointer-events-none select-none' : 'border-slate-100'
+              }`}>
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-blue-100">
@@ -4714,6 +4811,35 @@ export default function App() {
                   </div>
                   
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!adjustMode && adjustableStats.total === 0) {
+                          setToastMsg("Geen aangepaste of afwijkende regels gevonden om af te vinken.");
+                          setTimeout(() => setToastMsg(null), 3000);
+                          return;
+                        }
+                        setAdjustMode(prev => !prev);
+                        if (typeof playCyberBeep === 'function') {
+                          playCyberBeep(adjustMode ? 650 : 880, 0.08, "sine");
+                        }
+                      }}
+                      className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer font-sans border ${
+                        adjustMode
+                          ? 'bg-slate-900 text-white border-slate-700'
+                          : 'bg-amber-50 hover:bg-amber-100/80 text-amber-700 border-amber-200'
+                      }`}
+                      title="Dim de hele app behalve de aangepaste prijsvakjes"
+                    >
+                      <Eye size={16} className={adjustMode ? "text-emerald-400 shrink-0" : "text-amber-600 shrink-0"} />
+                      <span>Aanpasmodus</span>
+                      {adjustableStats.total > 0 && (
+                        <span className="text-[10px] font-black opacity-75">
+                          {adjustableStats.done}/{adjustableStats.total}
+                        </span>
+                      )}
+                    </button>
+
                     <button 
                       onClick={toggleAllRedPriceStrikethrough}
                       className="flex items-center gap-2 px-4 py-2 bg-rose-50 hover:bg-rose-100/80 text-rose-600 border border-rose-100 hover:border-rose-200 text-xs font-bold rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer font-sans"
@@ -4851,9 +4977,8 @@ export default function App() {
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50/50 text-slate-500 font-bold uppercase tracking-widest text-[10px]">
-                      <th className="px-4 py-4 w-10"></th>
+                  <thead className={adjustMode ? "opacity-[0.08] pointer-events-none select-none transition-opacity duration-200" : ""}>
+                    <tr className={`${adjustMode ? 'bg-transparent' : 'bg-slate-50/50'} text-slate-500 font-bold uppercase tracking-widest text-[10px]`}>
                       <th className="px-6 py-4">Status</th>
                       <th className="px-6 py-4 text-center">Pos.</th>
                       <th className="px-6 py-4">Onderdeel (Calculatie)</th>
@@ -4879,39 +5004,33 @@ export default function App() {
                       <th className="px-6 py-4 text-right">Acties</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className={adjustMode ? "divide-y divide-transparent" : "divide-y divide-slate-100"}>
                     <AnimatePresence mode="popLayout">
                       {filteredResults.length > 0 ? (
                         filteredResults.map((res, i) => {
                           const isCurrentlyEditing = editingCell?.startsWith(res.calc.id);
                           const isUnchanged = res.status === 'matched' && !isCurrentlyEditing && res.manualPrice === undefined;
-                          const shouldDim = dimUnchanged && isUnchanged;
+                          const shouldDim = !adjustMode && dimUnchanged && isUnchanged;
+                          const isAdjustableRow = res.manualPrice !== undefined || res.status === 'deviation';
+                          const isAdjustChecked = adjustCheckedIds.has(res.calc.id);
+                          const dimCellClass = adjustMode ? "opacity-[0.08] pointer-events-none select-none transition-opacity duration-300" : "";
                           return (
                             <motion.tr 
                               key={res.calc.id + i}
-                              initial={{ opacity: 0, x: -10 }}
+                              initial={adjustMode ? false : { opacity: 0, x: -10 }}
                               animate={{ opacity: 1, x: 0 }}
-                              transition={{ delay: i * 0.02 }}
-                              className={`group hover:bg-slate-50/80 transition-all ${
-                                res.status === 'removed' ? 'opacity-40 grayscale bg-slate-50/50' : ''
+                              transition={{ delay: adjustMode ? 0 : i * 0.02 }}
+                              className={`group transition-all ${
+                                adjustMode ? '' : 'hover:bg-slate-50/80'
                               } ${
-                                struckThroughIds.has(res.calc.id) ? 'opacity-40 grayscale bg-slate-50/30' : ''
+                                !adjustMode && res.status === 'removed' ? 'opacity-40 grayscale bg-slate-50/50' : ''
+                              } ${
+                                !adjustMode && struckThroughIds.has(res.calc.id) ? 'opacity-40 grayscale bg-slate-50/30' : ''
                               } ${
                                 shouldDim ? 'opacity-[0.14] grayscale saturate-0 contrast-75 hover:opacity-100 hover:grayscale-0 hover:saturate-100 hover:contrast-100 focus-within:opacity-100 focus-within:grayscale-0 transition-all duration-300' : ''
                               }`}
                             >
-                              <td className="px-4 py-4">
-                              {(res.status === 'removed' || res.status === 'approved') && (
-                                <button 
-                                  onClick={() => toggleStrikethrough(res.calc.id)}
-                                  className={`p-2 rounded-lg transition-all ${struckThroughIds.has(res.calc.id) ? 'bg-indigo-100 text-indigo-600' : 'text-slate-300 hover:text-indigo-600 hover:bg-indigo-50'}`}
-                                  title={struckThroughIds.has(res.calc.id) ? "Standaard weergave" : "Doorstrepen"}
-                                >
-                                  <CheckSquare size={16} />
-                                </button>
-                              )}
-                            </td>
-                            <td className="px-6 py-4 text-xs font-bold uppercase tracking-tight">
+                            <td className={`px-6 py-4 text-xs font-bold uppercase tracking-tight ${dimCellClass}`}>
                               {res.status === 'matched' ? (
                                 <div className="flex items-center gap-2 text-emerald-600">
                                   <CheckCircle2 size={16} />
@@ -4944,7 +5063,7 @@ export default function App() {
                                 </div>
                               )}
                             </td>
-                            <td className="px-6 py-4 text-center">
+                            <td className={`px-6 py-4 text-center ${dimCellClass}`}>
                               {res.status === 'deviation' ? (
                                 <span className="inline-flex items-center justify-center font-black text-xs px-2.5 py-1 rounded-lg bg-yellow-300 text-slate-950 border-2 border-yellow-400 shadow-md transform hover:scale-105 transition-all outline outline-1 outline-yellow-400/50 animate-pulse">
                                   {res.calc.id}
@@ -4971,7 +5090,7 @@ export default function App() {
                                 </span>
                               )}
                             </td>
-                            <td className="px-6 py-4">
+                            <td className={`px-6 py-4 ${dimCellClass}`}>
                               {res.calc.id.startsWith('MAN-') ? (
                                 <div className="flex flex-col gap-1">
                                   <input 
@@ -5027,7 +5146,7 @@ export default function App() {
                                 </span>
                               )}
                             </td>
-                            <td className="px-6 py-4">
+                            <td className={`px-6 py-4 ${dimCellClass}`}>
                               {res.calc.id.startsWith('MAN-') ? (
                                 <div className="flex flex-col gap-1">
                                   <input 
@@ -5068,7 +5187,7 @@ export default function App() {
                                 </div>
                               )}
                             </td>
-                            <td className="px-6 py-4 font-black text-slate-900 text-base whitespace-nowrap">
+                            <td className={`px-6 py-4 font-black text-slate-900 text-base whitespace-nowrap ${dimCellClass}`}>
                               {res.calc.id.startsWith('MAN-') ? (
                                 <div className="flex items-center gap-1">
                                   <span className="text-slate-400 text-sm font-bold">€</span>
@@ -5117,7 +5236,19 @@ export default function App() {
                                 </div>
                               )}
                             </td>
-                             <td className="px-6 py-4">
+                             <td className={`px-6 py-4 transition-all duration-300 ${
+                               adjustMode
+                                 ? isCurrentlyEditing
+                                   ? 'opacity-100 relative'
+                                   : !isAdjustableRow
+                                     ? 'opacity-[0.08] pointer-events-none select-none'
+                                     : isAdjustChecked
+                                       ? 'opacity-[0.18] grayscale brightness-50 hover:opacity-60 hover:grayscale-0 hover:brightness-90'
+                                       : 'opacity-100 relative'
+                                 : isAdjustableRow && isAdjustChecked
+                                   ? 'opacity-55'
+                                   : ''
+                             }`}>
                                {editingCell === `${res.calc.id}-${res.calc.partNumber}` ? (
                                  <div className="flex items-center gap-2">
                                    <span className="text-blue-500 font-black">€</span>
@@ -5138,7 +5269,11 @@ export default function App() {
                                ) : res.manualPrice !== undefined ? (
                                  <div 
                                    onClick={() => handleManualOverride(res.calc.id, res.calc.partNumber)}
-                                   className="p-1.5 rounded-xl border bg-emerald-50 border-emerald-200 hover:bg-emerald-100 cursor-pointer shadow-sm flex items-center justify-between transition-all"
+                                   className={`p-1.5 rounded-xl border bg-emerald-50 border-emerald-200 hover:bg-emerald-100 cursor-pointer flex items-center justify-between gap-2 transition-all ${
+                                     adjustMode && !isAdjustChecked
+                                       ? 'ring-2 ring-emerald-400/80 shadow-[0_0_28px_rgba(16,185,129,0.35)] border-emerald-300'
+                                       : 'shadow-sm'
+                                   }`}
                                  >
                                    <div className="flex flex-col gap-1">
                                      <div className="flex items-center gap-1.5">
@@ -5151,13 +5286,31 @@ export default function App() {
                                        € {res.manualPrice?.toFixed(2)}
                                      </div>
                                    </div>
-                                   <button 
-                                     onClick={(e) => { e.stopPropagation(); removeOverride(res.calc.id, res.calc.partNumber); }}
-                                     className="text-slate-400 hover:text-rose-500 transition-all p-1.5 bg-white hover:bg-rose-50 rounded-lg shadow-sm"
-                                     title="Aanpassing ongedaan maken"
-                                   >
-                                     <RefreshCw size={12} />
-                                   </button>
+                                   <div className="flex items-center gap-1.5 shrink-0">
+                                     <button
+                                       type="button"
+                                       onClick={(e) => {
+                                         e.stopPropagation();
+                                         toggleAdjustChecked(res.calc.id);
+                                       }}
+                                       className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center transition-all cursor-pointer active:scale-90 ${
+                                         isAdjustChecked
+                                           ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm'
+                                           : 'bg-white border-emerald-400/90 text-transparent hover:border-emerald-600 hover:text-emerald-600 hover:bg-emerald-50'
+                                       }`}
+                                       title={isAdjustChecked ? "Vinkje weghalen (weer uitlichten)" : "Afvinken (verdonkeren in aanpasmodus)"}
+                                     >
+                                       <Check size={14} strokeWidth={3} />
+                                     </button>
+                                     <button 
+                                       type="button"
+                                       onClick={(e) => { e.stopPropagation(); removeOverride(res.calc.id, res.calc.partNumber); }}
+                                       className="text-slate-400 hover:text-rose-500 transition-all p-1.5 bg-white hover:bg-rose-50 rounded-lg shadow-sm"
+                                       title="Aanpassing ongedaan maken"
+                                     >
+                                       <RefreshCw size={12} />
+                                     </button>
+                                   </div>
                                  </div>
                                ) : res.status === 'unmatched_invoice' ? (
                                  <div 
@@ -5228,7 +5381,11 @@ export default function App() {
                                    </div>
                                    
                                    {res.status === 'deviation' ? (
-                                      <div className="mt-1 p-1.5 bg-emerald-600 rounded-lg text-white shadow-sm border border-emerald-500 flex flex-col gap-1">
+                                      <div className={`mt-1 p-1.5 bg-emerald-600 rounded-lg text-white border border-emerald-500 flex flex-col gap-1 ${
+                                        adjustMode && !isAdjustChecked
+                                          ? 'ring-2 ring-emerald-400/80 shadow-[0_0_28px_rgba(16,185,129,0.35)]'
+                                          : 'shadow-sm'
+                                      }`}>
                                         <div className="flex items-center justify-between">
                                           <span className="text-[10px] uppercase font-black tracking-widest text-emerald-100 flex items-center gap-1">
                                             <span className="inline-block w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
@@ -5238,10 +5395,27 @@ export default function App() {
                                             {res.calc.id}
                                           </span>
                                         </div>
-                                       <span className="font-black text-sm leading-tight">
-                                         € {res.match.price.toFixed(2)}
-                                       </span>
-                                     </div>
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="font-black text-sm leading-tight">
+                                            € {res.match.price.toFixed(2)}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              toggleAdjustChecked(res.calc.id);
+                                            }}
+                                            className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center transition-all cursor-pointer active:scale-90 shrink-0 ${
+                                              isAdjustChecked
+                                                ? 'bg-white border-white text-emerald-600 shadow-sm'
+                                                : 'bg-emerald-700/60 border-white/80 text-transparent hover:bg-white/25 hover:text-white'
+                                            }`}
+                                            title={isAdjustChecked ? "Vinkje weghalen (weer uitlichten)" : "Afvinken (verdonkeren in aanpasmodus)"}
+                                          >
+                                            <Check size={14} strokeWidth={3} />
+                                          </button>
+                                        </div>
+                                      </div>
                                    ) : (
                                      <div className="flex items-center gap-2">
                                        <span className={`font-black text-xs text-emerald-600`}>
@@ -5278,7 +5452,7 @@ export default function App() {
                                   </div>
                                 )}
                               </td>
-                              <td className="px-6 py-4 text-right flex items-center justify-end gap-1">
+                              <td className={`px-6 py-4 text-right flex items-center justify-end gap-1 ${dimCellClass}`}>
                               {res.status === 'unmatched_invoice' ? (
                                 <div className="flex items-center gap-1">
                                   <button 
@@ -5335,7 +5509,7 @@ export default function App() {
                       })
                       ) : (
                         <tr>
-                          <td colSpan={8} className="px-6 py-20 text-center">
+                          <td colSpan={7} className="px-6 py-20 text-center">
                             <div className="flex flex-col items-center gap-3">
                               <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center text-slate-300">
                                 <Search size={32} />
@@ -8136,6 +8310,27 @@ function InputSection({ title, placeholder, value, onChange, icon, partCount, on
           placeholder={placeholder}
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onFocus={(e) => {
+            if (title === "Inkoopfacturen" && e.currentTarget.value) {
+              const textarea = e.currentTarget;
+              setTimeout(() => {
+                if (textarea.selectionStart === textarea.selectionEnd) {
+                  let text = textarea.value;
+                  if (text && !text.endsWith("\n")) {
+                    text += "\n";
+                    onChange(text);
+                    setTimeout(() => {
+                      textarea.selectionStart = textarea.selectionEnd = text.length;
+                      textarea.scrollTop = textarea.scrollHeight;
+                    }, 0);
+                  } else {
+                    textarea.selectionStart = textarea.selectionEnd = text.length;
+                    textarea.scrollTop = textarea.scrollHeight;
+                  }
+                }
+              }, 0);
+            }
+          }}
           onPaste={(e) => {
             if (title === "Eindcalculatie") {
               e.preventDefault();
@@ -8157,7 +8352,7 @@ function InputSection({ title, placeholder, value, onChange, icon, partCount, on
               e.preventDefault();
               let pastedText = e.clipboardData.getData("text");
               
-              // Ensure pasted text ends with a newline, simulating hitting enter after paste
+              // Ensure pasted text ends with a newline, leaving an empty line ready for the next paste
               if (pastedText && !pastedText.endsWith("\n")) {
                 pastedText += "\n";
               }
@@ -8166,13 +8361,26 @@ function InputSection({ title, placeholder, value, onChange, icon, partCount, on
               const start = textarea.selectionStart;
               const end = textarea.selectionEnd;
               const text = textarea.value;
-              const newValue = text.substring(0, start) + pastedText + text.substring(end);
+              
+              let newValue: string;
+              let cursorPos: number;
+              if (start !== end) {
+                // Replace highlighted selection
+                newValue = text.substring(0, start) + pastedText + text.substring(end);
+                cursorPos = start + pastedText.length;
+              } else {
+                // Always append neatly at the bottom with a clean newline separator
+                const prefix = text && !text.endsWith("\n") ? `${text}\n` : text;
+                newValue = prefix + pastedText;
+                cursorPos = newValue.length;
+              }
               
               onChange(newValue);
               
               setTimeout(() => {
-                textarea.selectionStart = textarea.selectionEnd = start + pastedText.length;
-              }, 0);
+                textarea.selectionStart = textarea.selectionEnd = cursorPos;
+                textarea.scrollTop = textarea.scrollHeight;
+              }, 20);
             }
           }}
           className="w-full h-52 bg-white border border-slate-200 rounded-3xl p-6 text-[10.5px] font-mono text-slate-600 focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500/50 transition-all shadow-sm resize-none leading-relaxed"
